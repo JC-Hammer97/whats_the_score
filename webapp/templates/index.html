@@ -1,0 +1,152 @@
+{% extends "base.html" %}
+{% block content %}
+
+{% if not match %}
+  <section class="card hero">
+    <p class="eyebrow">No fixture open</p>
+    <h2>No predictions open right now</h2>
+    <p class="empty-note">Check back once the next match is set up.</p>
+  </section>
+{% else %}
+  <section class="card hero">
+    <div class="hero-top">
+      {% if match['status'] == 'final' %}
+        <span class="chip chip-final">Final score in</span>
+      {% elif open_for_predictions %}
+        <span class="chip chip-pending">Predictions open</span>
+      {% else %}
+        <span class="chip chip-kicked-off">Kicked off &mdash; awaiting result</span>
+      {% endif %}
+      <span class="week">Week {{ match['week'] }}</span>
+    </div>
+    <div class="fixture">
+      <span class="team home">{{ match['home'] }}</span>
+      <span class="vs">
+        {% if match['status'] == 'final' %}{{ match['result_home'] }}&ndash;{{ match['result_away'] }}{% else %}v{% endif %}
+      </span>
+      <span class="team away">{{ match['away'] }}</span>
+    </div>
+    {% if match['note'] %}<p class="note">{{ match['note'] }}</p>{% endif %}
+  </section>
+
+  {% if match['status'] == 'open' %}
+    {% if open_for_predictions %}
+      <section class="card">
+        <h2>Your prediction</h2>
+        {% if my_prediction %}
+          <p class="empty-note">
+            You've already predicted {{ match['home'] }} {{ my_prediction['home'] }}&ndash;{{ my_prediction['away'] }} {{ match['away'] }}{% if my_prediction['scorers'] %}, {{ my_prediction['scorers'][0] }} to score{% endif %}.
+            Change anything below and save again to update it.
+          </p>
+        {% endif %}
+        <form method="post" action="{{ url_for('predict') }}">
+          <label>Your name<input required name="user" maxlength="40" placeholder="e.g. Joe" value="{{ saved_name }}"></label>
+          <label>PIN <span class="hint">(pick one the first time you predict, then reuse it every time - stops anyone else predicting as you)</span>
+            <input required type="password" autocomplete="off" name="pin" minlength="4" maxlength="40" placeholder="4+ characters"></label>
+          <div class="score-row">
+            <label>{{ match['home'] }}<input required type="number" min="0" max="30" inputmode="numeric" name="home"
+              value="{{ my_prediction['home'] if my_prediction is not none else '' }}"></label>
+            <span class="score-sep">&ndash;</span>
+            <label>{{ match['away'] }}<input required type="number" min="0" max="30" inputmode="numeric" name="away"
+              value="{{ my_prediction['away'] if my_prediction is not none else '' }}"></label>
+          </div>
+          <label>Goalscorer <span class="hint">(optional &mdash; leave as "No scorer" if you don't want to guess)</span>
+            <select name="scorer">
+              <option value="" {% if not my_prediction or not my_prediction['scorers'] %}selected{% endif %}>No scorer</option>
+              {% for group_name, players in squad_groups %}
+                <optgroup label="{{ group_name }}">
+                  {% for p in players %}
+                    <option value="{{ p['name'] }}" {% if my_prediction and my_prediction['scorers'] and my_prediction['scorers'][0] == p['name'] %}selected{% endif %}>{{ p['name'] }}{% if p['number'] %} (#{{ p['number'] }}){% endif %}</option>
+                  {% endfor %}
+                </optgroup>
+              {% endfor %}
+            </select>
+          </label>
+          <button type="submit">{{ 'Update prediction' if my_prediction else 'Save prediction' }}</button>
+        </form>
+      </section>
+    {% else %}
+      <section class="card">
+        <h2>Predictions closed</h2>
+        <p class="empty-note">Kick-off has passed, so no more predictions can be added or changed. Scores will be revealed once the admin records the final result.</p>
+      </section>
+    {% endif %}
+
+    <section class="card">
+      <h3>Predictions in ({{ predictions|length }})</h3>
+      {% if predictions %}
+        <ul class="name-pills">
+          {% for p in predictions %}<li>{{ p['user'] }}</li>{% endfor %}
+        </ul>
+        <p class="empty-note">Scores stay hidden until the result is in.</p>
+      {% else %}
+        <p class="empty-note">No one has predicted yet &mdash; be the first.</p>
+      {% endif %}
+    </section>
+  {% else %}
+    <section class="card">
+      <h3>Week {{ match['week'] }} result</h3>
+      {% if scored %}
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th>Player</th><th class="num">Predicted</th><th>Scorers</th><th class="num">Pts</th></tr></thead>
+            <tbody>
+              {% for r in scored %}
+                <tr>
+                  <td>{{ r['user'] }}</td>
+                  <td class="num">{{ r['home'] }}&ndash;{{ r['away'] }}</td>
+                  <td class="scorers-cell">{{ r['scorers']|join(', ') if r['scorers'] else '–' }}</td>
+                  <td class="num">{{ r['points'] }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <p class="empty-note">No predictions were made for this match.</p>
+      {% endif %}
+    </section>
+  {% endif %}
+{% endif %}
+
+<section class="card">
+  <h2>Season leaderboard</h2>
+  {% if leaderboard %}
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>Pos</th><th>Player</th><th class="num">Pts</th></tr></thead>
+        <tbody>
+          {% for r in leaderboard %}
+            <tr {% if loop.index == 1 %}class="rank-1"{% endif %}>
+              <td>{{ loop.index }}</td><td>{{ r['user'] }}</td><td class="num">{{ r['points'] }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="empty-note">No results yet &mdash; the table fills in once a match is scored.</p>
+  {% endif %}
+</section>
+
+{% if history %}
+  <section class="card">
+    <h2>Past results</h2>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>Week</th><th>Fixture</th><th class="num">Score</th></tr></thead>
+        <tbody>
+          {% for m in history %}
+            <tr>
+              <td>{{ m['week'] }}</td>
+              <td>{{ m['home'] }} v {{ m['away'] }}</td>
+              <td class="num">{{ m['result_home'] }}&ndash;{{ m['result_away'] }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+{% endif %}
+
+{% endblock %}

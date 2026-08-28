@@ -1,0 +1,14 @@
+# Secrets - never commit
+note.json
+.env
+*.env
+
+# Python
+__pycache__/
+*.pyc
+webapp/.venv/
+
+# Local runtime data
+webapp/predictor.db
+webapp/flask_out.log
+webapp/flask_err.log

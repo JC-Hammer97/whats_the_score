@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% block title %}Admin &mdash; Millwall Predictor{% endblock %}
+{% block content %}
+
+<section class="card admin">
+  <p class="admin-label">Match day admin</p>
+
+  {% if open_now %}
+    <h3>Record {{ match['home'] }} v {{ match['away'] }} result</h3>
+
+    {% if match['kickoff_at'] %}
+      <p class="empty-note">Predictions close automatically at kick-off ({{ match['kickoff_at'][:16]|replace('T', ' ') }} UK time).</p>
+    {% else %}
+      <p class="empty-note">No kick-off time set for this match yet &mdash; predictions will stay open until you record a result.</p>
+    {% endif %}
+    <form method="post" action="{{ url_for('set_kickoff') }}" class="actions">
+      <label>Kick-off <input required type="datetime-local" name="kickoff"></label>
+      <button type="submit" class="btn-secondary">{{ 'Update' if match['kickoff_at'] else 'Set' }} kick-off time</button>
+    </form>
+
+    <div class="actions">
+      <a class="button btn-secondary" href="{{ url_for('admin', fetch=1) }}">Fetch final score from API</a>
+    </div>
+    {% if result_prefill %}
+      <p class="empty-note">
+        Fetched ({{ result_prefill['date'] }}): {{ result_prefill['home_team'] }}
+        {{ result_prefill['home_score'] }}&ndash;{{ result_prefill['away_score'] }} {{ result_prefill['away_team'] }}
+      </p>
+    {% endif %}
+    <form method="post" action="{{ url_for('record_result') }}">
+      <div class="score-row">
+        <label>{{ match['home'] }}<input required type="number" min="0" max="30" inputmode="numeric" name="home"
+          value="{{ result_prefill['home_score'] if result_prefill }}"></label>
+        <span class="score-sep">&ndash;</span>
+        <label>{{ match['away'] }}<input required type="number" min="0" max="30" inputmode="numeric" name="away"
+          value="{{ result_prefill['away_score'] if result_prefill }}"></label>
+      </div>
+      <label>Goalscorers <span class="hint">(comma-separated &mdash; a real match can have more than one)</span><input name="scorers" placeholder="e.g. Smith, Jones"></label>
+      {% for group_name, players in squad_groups %}
+        <p class="hint">{{ group_name }}</p>
+        <div class="scorer-picker">
+          {% for p in players %}
+            <button type="button" class="scorer-chip" data-name="{{ p['name'] }}">{{ p['name'] }}{% if p['number'] %} <span class="pos">#{{ p['number'] }}</span>{% endif %}</button>
+          {% endfor %}
+        </div>
+      {% endfor %}
+      <button type="submit">Record final result</button>
+    </form>
+
+    <h3>Predictions so far ({{ predictions|length }})</h3>
+    {% if predictions %}
+      <ul class="name-pills">{% for p in predictions %}<li>{{ p['user'] }}</li>{% endfor %}</ul>
+    {% else %}
+      <p class="empty-note">No one has predicted yet.</p>
+    {% endif %}
+  {% else %}
+    <h3>Open the next match</h3>
+    <p class="empty-note">This normally happens automatically right after you record a result. Use this only to open the first match, or if auto-open couldn't reach the API.</p>
+    <div class="actions">
+      <a class="button btn-secondary" href="{{ url_for('admin', fetch=1) }}">Fetch next fixture from API</a>
+    </div>
+    {% if fixture_prefill %}
+      <p class="empty-note">
+        Fetched: {{ fixture_prefill['home_team'] }} v {{ fixture_prefill['away_team'] }}
+        &mdash; {{ fixture_prefill['date'] }} {{ fixture_prefill['time'] }}, {{ fixture_prefill['venue'] }}
+      </p>
+    {% endif %}
+    <form method="post" action="{{ url_for('open_match') }}">
+      <label>Week<input required type="number" min="1" name="week" value="{{ next_week }}"></label>
+      <label>Home team<input required name="home" placeholder="e.g. Millwall"
+        value="{{ fixture_prefill['home_team'] if fixture_prefill }}"></label>
+      <label>Away team<input required name="away" placeholder="e.g. Norwich City"
+        value="{{ fixture_prefill['away_team'] if fixture_prefill }}"></label>
+      <label>Kick-off <span class="hint">(UK time &mdash; predictions close automatically at this moment)</span>
+        <input required type="datetime-local" name="kickoff"
+          value="{{ (fixture_prefill['date'] ~ 'T' ~ fixture_prefill['time'][:5]) if fixture_prefill }}"></label>
+      <label>Venue / note <span class="hint">(optional)</span>
+        <input name="note" placeholder="e.g. The Den"
+          value="{{ fixture_prefill['venue'] if fixture_prefill }}"></label>
+      <button type="submit">Open predictions</button>
+    </form>
+  {% endif %}
+</section>
+
+<section class="card admin">
+  <p class="admin-label">Player PINs</p>
+  <h3>Registered players ({{ registered_users|length }})</h3>
+  {% if registered_users %}
+    <ul class="name-pills">{% for u in registered_users %}<li>{{ u['name'] }}</li>{% endfor %}</ul>
+  {% else %}
+    <p class="empty-note">No one has set a PIN yet.</p>
+  {% endif %}
+  <form method="post" action="{{ url_for('reset_pin') }}">
+    <label>Reset a player's PIN <span class="hint">(they'll set a new one next time they predict)</span>
+      <input required name="name" placeholder="Exact name as shown above"></label>
+    <button type="submit" class="btn-secondary">Reset PIN</button>
+  </form>
+</section>
+
+{% endblock %}
