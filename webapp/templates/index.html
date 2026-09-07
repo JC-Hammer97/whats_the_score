@@ -26,51 +26,51 @@
       </span>
       <span class="team away">{{ match['away'] }}</span>
     </div>
-    {% if match['note'] %}<p class="note">{{ match['note'] }}</p>{% endif %}
+    {% if match['kickoff_at'] %}
+      <p class="note">Kick-off: {{ match['kickoff_at'][:16]|replace('T', ' ') }} UK time{% if match['note'] %}, {{ match['note'] }}{% endif %}</p>
+    {% elif match['note'] %}
+      <p class="note">{{ match['note'] }}</p>
+    {% endif %}
+    {% if coming_up %}
+      <p class="note">Up next after this: {{ coming_up['home_team'] }} v {{ coming_up['away_team'] }}, {{ coming_up['date'] }}</p>
+    {% endif %}
   </section>
 
-  {% if match['status'] == 'open' %}
-    {% if open_for_predictions %}
-      <section class="card">
-        <h2>Your prediction</h2>
-        {% if my_prediction %}
-          <p class="empty-note">
-            You've already predicted {{ match['home'] }} {{ my_prediction['home'] }}&ndash;{{ my_prediction['away'] }} {{ match['away'] }}{% if my_prediction['scorers'] %}, {{ my_prediction['scorers'][0] }} to score{% endif %}.
-            Change anything below and save again to update it.
-          </p>
-        {% endif %}
-        <form method="post" action="{{ url_for('predict') }}">
-          <label>Your name<input required name="user" maxlength="40" placeholder="e.g. Joe" value="{{ saved_name }}"></label>
-          <label>PIN <span class="hint">(pick one the first time you predict, then reuse it every time - stops anyone else predicting as you)</span>
-            <input required type="password" autocomplete="off" name="pin" minlength="4" maxlength="40" placeholder="4+ characters"></label>
-          <div class="score-row">
-            <label>{{ match['home'] }}<input required type="number" min="0" max="30" inputmode="numeric" name="home"
-              value="{{ my_prediction['home'] if my_prediction is not none else '' }}"></label>
-            <span class="score-sep">&ndash;</span>
-            <label>{{ match['away'] }}<input required type="number" min="0" max="30" inputmode="numeric" name="away"
-              value="{{ my_prediction['away'] if my_prediction is not none else '' }}"></label>
-          </div>
-          <label>Goalscorer <span class="hint">(optional &mdash; leave as "No scorer" if you don't want to guess)</span>
-            <select name="scorer">
-              <option value="" {% if not my_prediction or not my_prediction['scorers'] %}selected{% endif %}>No scorer</option>
-              {% for group_name, players in squad_groups %}
-                <optgroup label="{{ group_name }}">
-                  {% for p in players %}
-                    <option value="{{ p['name'] }}" {% if my_prediction and my_prediction['scorers'] and my_prediction['scorers'][0] == p['name'] %}selected{% endif %}>{{ p['name'] }}{% if p['number'] %} (#{{ p['number'] }}){% endif %}</option>
-                  {% endfor %}
-                </optgroup>
-              {% endfor %}
-            </select>
-          </label>
-          <button type="submit">{{ 'Update prediction' if my_prediction else 'Save prediction' }}</button>
-        </form>
-      </section>
-    {% else %}
-      <section class="card">
-        <h2>Predictions closed</h2>
-        <p class="empty-note">Kick-off has passed, so no more predictions can be added or changed. Scores will be revealed once the admin records the final result.</p>
-      </section>
-    {% endif %}
+  {% if open_for_predictions %}
+    <section class="card">
+      <h2>Your prediction</h2>
+      {% if my_prediction %}
+        <p class="empty-note">
+          You've already predicted {{ match['home'] }} {{ my_prediction['home'] }}&ndash;{{ my_prediction['away'] }} {{ match['away'] }}{% if my_prediction['scorers'] %}, {{ my_prediction['scorers'][0] }} to score{% endif %}.
+          Change anything below and save again to update it.
+        </p>
+      {% endif %}
+      <form method="post" action="{{ url_for('predict') }}" data-millwall-field="{{ millwall_field or '' }}">
+        <label>Your name<input required name="user" maxlength="40" placeholder="e.g. Joe" value="{{ saved_name }}"></label>
+        <label>PIN <span class="hint">(pick one the first time you predict, then reuse it every time - stops anyone else predicting as you)</span>
+          <input required type="password" autocomplete="off" name="pin" minlength="4" maxlength="40" placeholder="4+ characters"></label>
+        <div class="score-row">
+          <label>{{ match['home'] }}<input required type="number" min="0" max="30" inputmode="numeric" name="home"
+            value="{{ my_prediction['home'] if my_prediction is not none else '' }}"></label>
+          <span class="score-sep">&ndash;</span>
+          <label>{{ match['away'] }}<input required type="number" min="0" max="30" inputmode="numeric" name="away"
+            value="{{ my_prediction['away'] if my_prediction is not none else '' }}"></label>
+        </div>
+        <label>Goalscorer <span class="hint">(required if you're predicting Millwall to score &mdash; leave as "No scorer" otherwise)</span>
+          <select name="scorer">
+            <option value="" {% if not my_prediction or not my_prediction['scorers'] %}selected{% endif %}>No scorer</option>
+            {% for group_name, players in squad_groups %}
+              <optgroup label="{{ group_name }}">
+                {% for p in players %}
+                  <option value="{{ p['name'] }}" {% if my_prediction and my_prediction['scorers'] and my_prediction['scorers'][0] == p['name'] %}selected{% endif %}>{{ p['name'] }}{% if p['number'] %} (#{{ p['number'] }}){% endif %}</option>
+                {% endfor %}
+              </optgroup>
+            {% endfor %}
+          </select>
+        </label>
+        <button type="submit">{{ 'Update prediction' if my_prediction else 'Save prediction' }}</button>
+      </form>
+    </section>
 
     <section class="card">
       <h3>Predictions in ({{ predictions|length }})</h3>
@@ -78,14 +78,21 @@
         <ul class="name-pills">
           {% for p in predictions %}<li>{{ p['user'] }}</li>{% endfor %}
         </ul>
-        <p class="empty-note">Scores stay hidden until the result is in.</p>
+        <p class="empty-note">Scores stay hidden until kick-off.</p>
       {% else %}
         <p class="empty-note">No one has predicted yet &mdash; be the first.</p>
       {% endif %}
     </section>
   {% else %}
+    {% if match['status'] == 'open' %}
+      <section class="card">
+        <h2>Predictions closed</h2>
+        <p class="empty-note">Kick-off has passed, so no more predictions can be added or changed. Everyone's guesses are shown below &mdash; points will fill in once the admin records the final result.</p>
+      </section>
+    {% endif %}
+
     <section class="card">
-      <h3>Week {{ match['week'] }} result</h3>
+      <h3>Week {{ match['week'] }}{% if match['status'] == 'final' %} result{% else %} predictions{% endif %}</h3>
       {% if scored %}
         <div class="table-scroll">
           <table>
@@ -96,7 +103,7 @@
                   <td>{{ r['user'] }}</td>
                   <td class="num">{{ r['home'] }}&ndash;{{ r['away'] }}</td>
                   <td class="scorers-cell">{{ r['scorers']|join(', ') if r['scorers'] else '–' }}</td>
-                  <td class="num">{{ r['points'] }}</td>
+                  <td class="num">{{ r['points'] if r['points'] is not none else 'Pending' }}</td>
                 </tr>
               {% endfor %}
             </tbody>
@@ -146,6 +153,7 @@
         </tbody>
       </table>
     </div>
+    <p class="empty-note"><a href="{{ url_for('history_page') }}">See goalscorers &amp; top scorers &rarr;</a></p>
   </section>
 {% endif %}
 

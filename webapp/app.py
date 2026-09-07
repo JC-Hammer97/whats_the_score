@@ -1,5 +1,6 @@
 import os
 import sqlite3
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -10,7 +11,7 @@ from flask_limiter.util import get_remote_address
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from fixtures import get_last_result, get_next_fixture
+from fixtures import get_fixture_after, get_last_result, get_next_fixture
 from scoring import score_prediction
 from squad import get_squad, group_by_position
 
@@ -90,12 +91,25 @@ def parse_kickoff_input(raw: str) -> str | None:
 
 
 def parse_fixture_kickoff(fixture: dict) -> str | None:
-    """Same idea, but from TheSportsDB's separate date/time fields."""
+    """Same idea, but from a fetched fixture's separate date/time fields."""
     try:
         naive = datetime.strptime(f"{fixture['date']} {fixture['time']}", "%Y-%m-%d %H:%M:%S")
     except (ValueError, KeyError, TypeError):
         return None
     return naive.replace(tzinfo=KICKOFF_TZ).isoformat()
+
+
+def millwall_field(match) -> str | None:
+    """Which side of the fixture is Millwall - 'home', 'away', or None if
+    neither team name matches (shouldn't normally happen, but admins type
+    team names by hand so it's not guaranteed)."""
+    if not match:
+        return None
+    if "millwall" in match["home"].lower():
+        return "home"
+    if "millwall" in match["away"].lower():
+        return "away"
+    return None
 
 
 def predictions_open(match) -> bool:
@@ -176,10 +190,15 @@ def index():
     db = get_db()
     match = current_match(db)
     predictions = match_predictions(db, match["id"]) if match else []
+    open_for_predictions = predictions_open(match)
 
+    # Once kick-off passes, no one can add or change a prediction any more, so
+    # there's nothing left to hide - reveal them even before the admin has
+    # recorded the actual result (points just show as "pending" until then).
+    reveal_predictions = bool(match) and not open_for_predictions
     scored = []
-    if match and match["status"] == "final":
-        actual = match_actual(match)
+    if reveal_predictions:
+        actual = match_actual(match) if match["status"] == "final" else None
         for p in predictions:
             pred = prediction_dict(p)
             scored.append(
@@ -188,10 +207,12 @@ def index():
                     "home": pred["home"],
                     "away": pred["away"],
                     "scorers": pred["scorers"],
-                    "points": score_prediction(pred, actual),
+                    "points": score_prediction(pred, actual) if actual else None,
                 }
             )
-        scored.sort(key=lambda r: (-r["points"], r["user"].lower()))
+        scored.sort(
+            key=lambda r: (r["points"] is None, -(r["points"] or 0), r["user"].lower())
+        )
 
     history = db.execute(
         "SELECT * FROM matches WHERE status = 'final' ORDER BY id DESC"
@@ -208,15 +229,63 @@ def index():
     return render_template(
         "index.html",
         match=match,
-        open_for_predictions=predictions_open(match),
+        open_for_predictions=open_for_predictions,
+        reveal_predictions=reveal_predictions,
         predictions=predictions,
         scored=scored,
         leaderboard=leaderboard_rows(db),
         history=history,
         saved_name=saved_name,
         my_prediction=my_prediction,
+        millwall_field=millwall_field(match),
+        coming_up=get_fixture_after(match["home"], match["away"]) if match else None,
         squad_groups=group_by_position(get_squad()),
     )
+
+
+@app.route("/history")
+def history_page():
+    db = get_db()
+    finals = db.execute(
+        "SELECT * FROM matches WHERE status = 'final' ORDER BY id DESC"
+    ).fetchall()
+
+    scorer_tally: Counter = Counter()
+    match_rows = []
+    for m in finals:
+        scorers = split_scorers(m["result_scorers"])
+        scorer_tally.update(scorers)
+
+        actual = match_actual(m)
+        player_predictions = []
+        for p in match_predictions(db, m["id"]):
+            pred = prediction_dict(p)
+            player_predictions.append(
+                {
+                    "user": p["user"],
+                    "home": pred["home"],
+                    "away": pred["away"],
+                    "scorers": pred["scorers"],
+                    "points": score_prediction(pred, actual),
+                }
+            )
+        player_predictions.sort(key=lambda r: (-r["points"], r["user"].lower()))
+
+        match_rows.append(
+            {
+                "week": m["week"],
+                "home": m["home"],
+                "away": m["away"],
+                "result_home": m["result_home"],
+                "result_away": m["result_away"],
+                "scorers": scorers,
+                "predictions": player_predictions,
+            }
+        )
+
+    top_scorers = [{"name": name, "goals": goals} for name, goals in scorer_tally.most_common()]
+
+    return render_template("history.html", matches=match_rows, top_scorers=top_scorers)
 
 
 @app.route("/predict", methods=["POST"])
@@ -238,6 +307,15 @@ def predict():
     if not user or home is None or away is None:
         flash(f"Enter your name and a whole-number score (0-{MAX_SCORE}).", "error")
         return redirect(url_for("index"))
+
+    field = millwall_field(match)
+    if field is not None:
+        millwall_goals = home if field == "home" else away
+        if millwall_goals == 0:
+            scorers = []
+        elif not scorers:
+            flash("You've predicted Millwall to score - pick who you think will score.", "error")
+            return redirect(url_for("index"))
 
     existing_user = db.execute(
         "SELECT * FROM users WHERE name = ? COLLATE NOCASE", (user,)
@@ -317,13 +395,38 @@ def admin():
     result_prefill = None
     if request.args.get("fetch") == "1":
         if open_now:
-            result_prefill = get_last_result()
-            if result_prefill is None:
+            fetched = get_last_result()
+            if fetched is None:
                 flash("Couldn't fetch the last result - enter it manually.", "error")
+            elif {fetched["home_team"].lower(), fetched["away_team"].lower()} != {
+                match["home"].lower(),
+                match["away"].lower(),
+            }:
+                flash(
+                    f"The last completed match on record is {fetched['home_team']} v "
+                    f"{fetched['away_team']}, not {match['home']} v {match['away']} - "
+                    "this fixture probably hasn't been played yet. Enter the result "
+                    "manually once it has.",
+                    "error",
+                )
+            else:
+                result_prefill = fetched
         else:
-            fixture_prefill = get_next_fixture()
-            if fixture_prefill is None:
+            fetched = get_next_fixture()
+            if fetched is None:
                 flash("Couldn't fetch the next fixture - enter it manually.", "error")
+            elif match and {fetched["home_team"].lower(), fetched["away_team"].lower()} == {
+                match["home"].lower(),
+                match["away"].lower(),
+            }:
+                flash(
+                    f"The API still lists {fetched['home_team']} v {fetched['away_team']} "
+                    "(the last match recorded) as the next fixture - it hasn't updated yet. "
+                    "Enter the real next fixture manually, or check back later.",
+                    "error",
+                )
+            else:
+                fixture_prefill = fetched
 
     registered_users = db.execute("SELECT name FROM users ORDER BY name COLLATE NOCASE").fetchall()
 
@@ -430,12 +533,14 @@ def record_result():
     db.commit()
     flash("Result recorded - leaderboard updated.", "info")
 
-    _auto_open_next_match(db, after_week=match["week"])
+    _auto_open_next_match(
+        db, after_week=match["week"], just_played={match["home"].lower(), match["away"].lower()}
+    )
 
     return redirect(url_for("admin"))
 
 
-def _auto_open_next_match(db, after_week: int) -> None:
+def _auto_open_next_match(db, after_week: int, just_played: set) -> None:
     """Called right after a result is recorded, so the admin doesn't have to
     separately fetch and open next week's fixture - it just happens."""
     fixture = get_next_fixture()
@@ -443,11 +548,18 @@ def _auto_open_next_match(db, after_week: int) -> None:
         flash("Couldn't auto-fetch the next fixture - open it manually below.", "error")
         return
 
-    note = ""
-    if fixture.get("date") and fixture.get("time"):
-        note = f"{fixture['date']} {fixture['time']}"
-        if fixture.get("venue"):
-            note += f", {fixture['venue']}"
+    fetched_teams = {fixture["home_team"].lower(), fixture["away_team"].lower()}
+    if fetched_teams == just_played:
+        flash(
+            f"The API still lists {fixture['home_team']} v {fixture['away_team']} "
+            "(the match that just finished) as the next fixture - it hasn't updated yet. "
+            "Open the real next match manually below once you know it, or check back "
+            "later and use \"Fetch next fixture from API\".",
+            "error",
+        )
+        return
+
+    note = fixture.get("venue") or ""
 
     db.execute(
         "INSERT INTO matches (week, home, away, note, status, kickoff_at)"

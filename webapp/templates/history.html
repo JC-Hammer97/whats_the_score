@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}History &mdash; Millwall Predictor{% endblock %}
+{% block content %}
+
+<section class="card">
+  <h2>Top scorers</h2>
+  {% if top_scorers %}
+    <p class="empty-note">Goals across every recorded result &mdash; a decent guide for who to back next.</p>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>Pos</th><th>Player</th><th class="num">Goals</th></tr></thead>
+        <tbody>
+          {% for s in top_scorers %}
+            <tr {% if loop.index == 1 %}class="rank-1"{% endif %}>
+              <td>{{ loop.index }}</td><td>{{ s['name'] }}</td><td class="num">{{ s['goals'] }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="empty-note">No recorded goalscorers yet &mdash; this fills in once results start coming in.</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Match history</h2>
+  {% if matches %}
+    <p class="empty-note">Click a match to see everyone's predictions and points for it.</p>
+    {% for m in matches %}
+      <details class="match-details">
+        <summary>
+          <span class="week">Week {{ m['week'] }}</span>
+          {{ m['home'] }} {{ m['result_home'] }}&ndash;{{ m['result_away'] }} {{ m['away'] }}
+          {% if m['scorers'] %}<span class="scorers-cell">&mdash; {{ m['scorers']|join(', ') }}</span>{% endif %}
+        </summary>
+        {% if m['predictions'] %}
+          <div class="table-scroll">
+            <table>
+              <thead><tr><th>Player</th><th class="num">Predicted</th><th>Scorers</th><th class="num">Pts</th></tr></thead>
+              <tbody>
+                {% for r in m['predictions'] %}
+                  <tr {% if loop.index == 1 %}class="rank-1"{% endif %}>
+                    <td>{{ r['user'] }}</td>
+                    <td class="num">{{ r['home'] }}&ndash;{{ r['away'] }}</td>
+                    <td class="scorers-cell">{{ r['scorers']|join(', ') if r['scorers'] else '–' }}</td>
+                    <td class="num">{{ r['points'] }}</td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        {% else %}
+          <p class="empty-note">No predictions were made for this match.</p>
+        {% endif %}
+      </details>
+    {% endfor %}
+  {% else %}
+    <p class="empty-note">No results recorded yet.</p>
+  {% endif %}
+</section>
+
+{% endblock %}

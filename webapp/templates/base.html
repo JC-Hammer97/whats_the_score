@@ -22,6 +22,8 @@
         <a href="{{ url_for('index') }}">View predictor</a>
         {% if session.get('is_admin') %}<a href="{{ url_for('admin_logout') }}">Log out</a>{% endif %}
       {% else %}
+        {% if request.path != '/' %}<a href="{{ url_for('index') }}">Predictor</a>{% endif %}
+        {% if request.path != '/history' %}<a href="{{ url_for('history_page') }}">History</a>{% endif %}
         <a href="{{ url_for('admin') }}">Admin</a>
       {% endif %}
     </nav>
@@ -55,6 +57,29 @@
 
     input.value = current.join(", ");
     input.focus();
+  });
+
+  function syncScorerField(form) {
+    var field = form.dataset.millwallField;
+    if (!field) return;
+    var millwallInput = form.querySelector('input[name="' + field + '"]');
+    var scorerSelect = form.querySelector('select[name="scorer"]');
+    if (!millwallInput || !scorerSelect) return;
+
+    if (parseInt(millwallInput.value, 10) === 0) {
+      scorerSelect.value = "";
+      scorerSelect.disabled = true;
+    } else {
+      scorerSelect.disabled = false;
+    }
+  }
+
+  document.querySelectorAll("form[data-millwall-field]").forEach(syncScorerField);
+
+  document.addEventListener("input", function (e) {
+    if (e.target.name !== "home" && e.target.name !== "away") return;
+    var form = e.target.closest("form[data-millwall-field]");
+    if (form) syncScorerField(form);
   });
 </script>
 </body>

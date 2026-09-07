@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+*.pyc
+predictor.db
+flask_out.log
+flask_err.log
+.git/
